@@ -2540,7 +2540,7 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       soil: [[3.4, 3.3, 7.6], [-1.1, 0.55, 0.3]], sensor: [[1.6, 1.8, 3.9], [-0.3, 0.15, 0.6]], esp: [[5.6, 2.8, 4.6], [2.4, 0.7, 1.0]],
       cloud: [[9.5, 8.6, 9.6], [3.0, 3.6, -0.6]], relay: [[6.6, 2.6, 2.2], [3.6, 0.4, -0.9]], pipe: [[6.6, 4.4, 6.2], [1.9, 0.3, -0.7]],
       drip: [[-0.3, 2.5, 6.4], [-1.2, 1.0, 0.0]], wide: [[7.8, 6.6, 10.6], [1.6, 1.4, 0]],
-      phone: [[3.55, 4.6, 5.2], [6.0, 3.9, 1.6]], med: [[9.6, 5.0, 7.6], [4.4, 2.3, 0.3]]
+      phone: [[2.6, 4.6, 6.7], [6.0, 3.55, 1.6]], med: [[9.6, 5.0, 7.6], [4.4, 2.3, 0.3]]
     };
     // camera keyframes on the story timeline: [position on timeline, camera key]
     const KF = [];
@@ -2578,6 +2578,8 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
         const tap = (a0, a1, p0, p1) => {
           s.approach = ease(c01((t - a0) / (a1 - a0))) * (1 - ease(c01((t - p1 - 0.04) / 0.2)));
           s.press = t >= p0 && t < p1 ? Math.sin(Math.PI * (t - p0) / (p1 - p0)) : 0;
+          // highlight the setting being changed: "about to change" before the press, "changed ✓" after it
+          s.hl = t >= a0 && t < p1 + 0.4 ? 1 : 0; s.hlDone = t >= p1;
         };
         if (k === 8) {
           s.m = 61 - 11 * ease(t); s.wet = 1 - 0.5 * ease(t); s.thumb = 'manual'; tap(0.08, 0.36, 0.36, 0.48);
@@ -3329,21 +3331,10 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       }
       R.thumbA = limb(0.068, skin); R.thumbB = limb(0.062, skin); R.phone.add(R.thumbA, R.thumbB);
       R.thumbNail = mesh(new THREE.SphereGeometry(0.036, 10, 8), nail); R.thumbNail.scale.set(1, 0.6, 0.45); R.phone.add(R.thumbNail);
-      // the thumb grows from the side of the hand OUTSIDE the phone's left edge and bends over the edge,
-      // so no part of it ever passes through the phone (front glass is at z ≈ 0.06)
-      R.thumbBase = V([-0.64, -0.82, 0.0]);
-      R.thumb = R.thumbA;
-      R.setThumb = (tip) => {
-        const midV = new THREE.Vector3(-0.53, R.thumbBase.y + (tip.y - R.thumbBase.y) * 0.45, 0.18);
-        if (tip.z < 0.13) tip.z = 0.13;   // thumb radius 0.062: the pad just touches the glass, never sinks in
-        setLimb(R.thumbA, R.thumbBase, midV); setLimb(R.thumbB, midV, tip);
-        R.thumbNail.position.copy(tip).add(R.tmp.set(0, 0.015, 0.035));
-      };
-      const px = (x, y) => new THREE.Vector3((x / 256 - 0.5) * 0.9, (0.5 - y / 500) * 1.76, 0);
-      R.btn = { auto: px(71, 322), manual: px(185, 322), pump: px(128, 388) };
-      R.thumbRest = V([-0.27, -0.55, 0.14]);
-      R.thumbTip = R.thumbRest.clone();
-      R.setThumb(R.thumbTip);
+      // the thumb simply grips the phone's left side (mirror of the fingers on the right), so the whole screen stays clear
+      { const tA = V([-0.22, -0.8, -0.15]), tM = V([-0.575, -0.66, -0.04]), tT = V([-0.6, -0.42, 0.03]);
+        setLimb(R.thumbA, tA, tM); setLimb(R.thumbB, tM, tT);
+        R.thumbNail.position.copy(tT).add(V([-0.035, 0.01, 0.012])); R.thumbNail.scale.set(0.5, 1, 1); }
 
       R.pEspCloud = curveOf([[3.3, 0.5, 1.3], [3.4, 2.4, 0.4], [1.5, 4.55, -1.75]]);
       R.pCloudPhone = curveOf([[1.6, 4.7, -1.75], [4.2, 5.6, -0.6], [5.9, 4.6, 1.5]]);
@@ -3406,7 +3397,8 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
     }
 
     function drawScreen(s) {
-      const key = [s.screen, Math.round(s.m), s.mode, s.pumpOn, s.thumb, Math.round(s.press * 6)].join('|');
+      const pulse = s.hl ? Math.floor(performance.now() / 300) % 2 === 0 : false;
+      const key = [s.screen, Math.round(s.m), s.mode, s.pumpOn, s.thumb, Math.round(s.press * 6), s.hl, s.hlDone, pulse].join('|');
       if (key === screenKey) return; screenKey = key;
       const g = R.screenCanvas.getContext('2d'), man = s.mode === 'manual';
       g.fillStyle = '#0f1b18'; g.fillRect(0, 0, 256, 500);
@@ -3430,6 +3422,23 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       if (man) { g.fillStyle = s.pumpOn ? '#ef7565' : '#5ea9ff'; g.fillRect(14, 362, 228, 52); g.fillStyle = '#0b1513'; g.fillText(s.pumpOn ? 'Turn pump OFF' : 'Turn pump ON', 128, 394); }
       else { g.fillStyle = '#1b2724'; g.fillRect(14, 362, 228, 52); g.fillStyle = '#6c7f78'; g.fillText('Pump: automatic' + (s.pumpOn ? ' (on)' : ''), 128, 394); }
       g.fillStyle = '#6c7f78'; g.font = '500 12px "IBM Plex Mono", monospace'; g.fillText('Range 35–60% · alerts 5% / 95%', 128, 446);
+      if (s.hl && s.thumb) {
+        // dim everything except the setting being changed, outline it in pulsing yellow and say what changes
+        const box = s.thumb === 'pump' ? [14, 362, 228, 52] : [14, 296, 228, 52], on = pulse;
+        g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 0, 256, box[1] - 4); g.fillRect(0, box[1] + box[3] + 4, 256, 500);
+        g.fillRect(0, box[1] - 4, box[0] - 4, box[3] + 8); g.fillRect(box[0] + box[2] + 4, box[1] - 4, 256, box[3] + 8);
+        g.lineWidth = on ? 5 : 3; g.strokeStyle = s.hlDone ? '#7dffa8' : on ? '#ffe14a' : '#ffb800';
+        g.strokeRect(box[0] - 3, box[1] - 3, box[2] + 6, box[3] + 6);
+        const what = s.thumb === 'pump' ? 'Pump' : 'Mode';
+        const from = s.thumb === 'manual' ? 'Auto' : s.thumb === 'auto' ? 'Manual' : s.k === 9 ? 'OFF' : 'ON';
+        const to = s.thumb === 'manual' ? 'Manual' : s.thumb === 'auto' ? 'Auto' : s.k === 9 ? 'ON' : 'OFF';
+        const ty = box[1] - 48;
+        g.fillStyle = s.hlDone ? '#16442b' : '#4a3a06'; g.fillRect(14, ty, 228, 34);
+        g.strokeStyle = s.hlDone ? '#7dffa8' : '#ffe14a'; g.lineWidth = 2; g.strokeRect(14, ty, 228, 34);
+        g.fillStyle = s.hlDone ? '#a6f0c1' : '#ffe9a0'; g.font = '700 15px "IBM Plex Sans", sans-serif'; g.textAlign = 'center';
+        g.fillText(s.hlDone ? '✓ ' + what + ' now ' + to : 'Changing ' + what + ': ' + from + ' → ' + to, 128, ty + 23);
+        if (!s.hlDone) { g.font = '22px sans-serif'; g.fillText('👆', box[0] + box[2] - 24, box[1] + box[3] + 26); }
+      }
       if (s.press > 0 && s.thumb) {
         const b = { auto: [71, 322], manual: [185, 322], pump: [128, 388] }[s.thumb];
         g.fillStyle = 'rgba(255,255,255,' + (0.45 * s.press) + ')'; g.beginPath(); g.arc(b[0], b[1], 14 + 26 * s.press, 0, Math.PI * 2); g.fill();
@@ -3599,12 +3608,6 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       R.relayDot.visible = s.relayT >= 0 && s.relayT < 1;
       if (R.relayDot.visible) { if (s.relayT < 0.73) R.wRelay.getPoint(s.relayT / 0.73, R.relayDot.position); else R.wPump.getPoint((s.relayT - 0.73) / 0.27, R.relayDot.position); }
       R.cloud.position.y = 5.95 + Math.sin(time * 0.8) * 0.06;
-      // thumb
-      const target = s.thumb ? R.btn[s.thumb] : R.thumbRest;
-      R.v.copy(R.thumbRest).lerp(R.v2.set(target.x, target.y, 0.24), s.approach);
-      if (s.approach > 0.98 && s.press > 0) R.v.z = 0.24 - 0.11 * s.press;
-      R.thumbTip.lerp(R.v, Math.min(1, dt * 14));
-      R.setThumb(R.thumbTip);
       drawScreen(s);
 
       renderer.render(scene, camera);
@@ -3616,7 +3619,7 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       labels.relay.el.textContent = s.relayOn ? 'Relay ON' : 'Relay';
       labels.pump.el.textContent = s.pumpOn ? 'Pump ON' : 'Pump';
       labels.db.el.textContent = 'Database · ' + Math.round(s.m) + '% · pump ' + (s.pumpOn ? 'ON' : 'off') + ' · ' + (s.mode === 'auto' ? 'auto' : 'manual');
-      labels.app.el.textContent = s.thumb && s.approach > 0.2 ? 'You tap ' + (s.thumb === 'pump' ? (s.pumpOn ? '"Pump OFF"' : '"Pump ON"') : '"' + (s.thumb === 'auto' ? 'Auto' : 'Manual') + '"') : 'Your phone';
+      labels.app.el.textContent = s.hl && s.thumb ? (s.thumb === 'pump' ? (s.k === 9 ? 'Changing pump setting: OFF → ON' : 'Changing pump setting: ON → OFF') : s.thumb === 'manual' ? 'Changing pump mode: Auto → Manual' : 'Changing pump mode: Manual → Auto') : 'Your phone';
       const r = $('simStage').getBoundingClientRect();
       // ----- focus: what this moment of the story is about -----
       R.focusPts = R.focusPts || { bed: [[-1.3, 0.6, 0.2], 0.42], plant: [[-1.7, 1.5, -0.55], 0.38], sensor: [[-0.15, 0.3, 0.6], 0.22], esp: [[3.0, 0.3, 1.3], 0.24],
