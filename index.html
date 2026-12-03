@@ -3321,18 +3321,21 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       const cuff = mesh(new THREE.TorusGeometry(0.21, 0.035, 8, 24), mat(0x24507c, { roughness: 0.85 })); cuff.position.set(0.32, -1.62, -0.44); cuff.lookAt(R.phone.localToWorld ? V([0.5, -2.4, -0.68]) : V([0, 0, 0])); cuff.rotation.set(1.25, 0, -0.25); R.phone.add(cuff);
       for (let j = 0; j < 4; j++) {
         const y = -0.5 + j * 0.155, len = j === 3 ? 0.8 : 1;
-        const p0 = V([0.34, y - 0.05, -0.13]), p1 = V([0.53, y - 0.01, -0.07]), p2 = V([0.565, y + 0.01, 0.0]), p3 = V([0.53, y + 0.02, 0.055 * len + 0.02]);
+        // fingers wrap round the right edge; tips stay just outside the glass
+        const p0 = V([0.34, y - 0.05, -0.13]), p1 = V([0.56, y - 0.01, -0.08]), p2 = V([0.6, y + 0.01, 0.0]), p3 = V([0.565, y + 0.02, 0.05 * len + 0.03]);
         const s1 = limb(0.054, skin), s2 = limb(0.05, skin), s3 = limb(0.045, skin); R.phone.add(s1, s2, s3);
         setLimb(s1, p0, p1); setLimb(s2, p1, p2); setLimb(s3, p2, p3);
         const nl = mesh(new THREE.SphereGeometry(0.034, 10, 8), nail); nl.scale.set(0.5, 1, 1); nl.position.copy(p3).add(V([-0.03, 0, 0.012])); R.phone.add(nl);
       }
       R.thumbA = limb(0.068, skin); R.thumbB = limb(0.062, skin); R.phone.add(R.thumbA, R.thumbB);
       R.thumbNail = mesh(new THREE.SphereGeometry(0.036, 10, 8), nail); R.thumbNail.scale.set(1, 0.6, 0.45); R.phone.add(R.thumbNail);
-      R.thumbBase = V([-0.34, -0.82, -0.05]);
+      // the thumb grows from the side of the hand OUTSIDE the phone's left edge and bends over the edge,
+      // so no part of it ever passes through the phone (front glass is at z ≈ 0.06)
+      R.thumbBase = V([-0.64, -0.82, 0.0]);
       R.thumb = R.thumbA;
       R.setThumb = (tip) => {
-        const mid = R.v2.copy(R.thumbBase).lerp(tip, 0.45); mid.z += 0.09; mid.x -= 0.05;
-        const midV = mid.clone();
+        const midV = new THREE.Vector3(-0.53, R.thumbBase.y + (tip.y - R.thumbBase.y) * 0.45, 0.18);
+        if (tip.z < 0.13) tip.z = 0.13;   // thumb radius 0.062: the pad just touches the glass, never sinks in
         setLimb(R.thumbA, R.thumbBase, midV); setLimb(R.thumbB, midV, tip);
         R.thumbNail.position.copy(tip).add(R.tmp.set(0, 0.015, 0.035));
       };
@@ -3599,7 +3602,7 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       // thumb
       const target = s.thumb ? R.btn[s.thumb] : R.thumbRest;
       R.v.copy(R.thumbRest).lerp(R.v2.set(target.x, target.y, 0.24), s.approach);
-      if (s.approach > 0.98 && s.press > 0) R.v.z = 0.24 - 0.13 * s.press;
+      if (s.approach > 0.98 && s.press > 0) R.v.z = 0.24 - 0.11 * s.press;
       R.thumbTip.lerp(R.v, Math.min(1, dt * 14));
       R.setThumb(R.thumbTip);
       drawScreen(s);
