@@ -592,6 +592,12 @@ footer .tag { color: var(--leaf); font-weight: 600; }
 .tour-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); transition: background .3s, width .3s; }
 .tour-dots i.on { background: var(--leaf); width: 18px; border-radius: 4px; }
 .tour-dots i.done { background: color-mix(in srgb, var(--leaf) 45%, var(--line)); }
+/* 3D story: soft camera-style focus on the part being explained (blur + dim everything else) */
+.sim-focus { position: absolute; inset: 0; pointer-events: none; --fx: 50%; --fy: 50%; --fr: 220px;
+  background: rgba(8, 16, 12, .26); -webkit-backdrop-filter: blur(2.5px) saturate(.75); backdrop-filter: blur(2.5px) saturate(.75);
+  -webkit-mask-image: radial-gradient(circle var(--fr) at var(--fx) var(--fy), transparent 55%, #000 100%); mask-image: radial-gradient(circle var(--fr) at var(--fx) var(--fy), transparent 55%, #000 100%); }
+.sim-focus.off { opacity: 0; }
+.sim-focus { transition: opacity .4s; }
 .tour-card { max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); grid-template-rows: auto minmax(0, 1fr); }
 /* buttons sit at the top of the card, so they are always visible without scrolling */
 .tour-acts { display: flex; gap: 8px; align-items: center; grid-column: 1 / -1; padding: 0 0 10px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
@@ -1173,6 +1179,7 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       <div class="story" id="story">
         <div class="story-stage" id="simStage">
           <canvas id="simCanvas" aria-label="3D model of the AquaSense irrigation system"></canvas>
+          <div class="sim-focus" id="simFocus" aria-hidden="true"></div>
           <div class="sim-labels" id="simLabels"></div>
           <div class="sim-hud">
             <div><span class="label">Step</span><b id="hudStep">1 / 13</b></div>
@@ -2505,13 +2512,13 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
 
   // ---------------- 3D simulation (scroll-driven story) ----------------
   const STEPS = [
-    { title: 'The soil dries out', text: 'Sun and air pull water out of the soil. Moisture falls from 62% towards the 35% threshold, the surface cracks and the plant starts to droop.' },
+    { title: 'The soil dries out', text: 'Sun and air pull water out of the soil. Moisture falls from 62% towards the 35% threshold. The surface cracks, the sunflower\'s leaves dry out and droop, two of them drop off, and its flower stays shut in a bud.' },
     { title: 'The sensor detects it', text: 'The capacitive sensor in the root zone measures the soil. Its reading drops to 31%, which is below the 35% threshold.' },
     { title: 'The ESP32 decides', text: 'The reading travels down the wire to the ESP32. It compares 31% with the 35% threshold and decides the plant needs water.' },
-    { title: 'Saved to the cloud database', text: 'Over Wi-Fi the ESP32 writes the reading into the cloud database. The database pushes it to your phone, which shows "Moisture low!".' },
+    { title: 'Saved to the cloud database', text: 'The ESP32 encrypts the reading (HTTPS/TLS), so anyone listening on the Wi-Fi only sees scrambled bytes, and sends it to the cloud database. The database pushes it, encrypted again, to your phone, which shows "Moisture low!".' },
     { title: 'The pump switches on', text: 'The ESP32 sets its output pin high. The relay clicks closed and the mini pump starts spinning.' },
-    { title: 'Water flows to the drippers', text: 'The pump pulls water from the tank and pushes it through the pipe into the drip line above the soil.' },
-    { title: 'Drips raise the moisture', text: 'Each dripper releases slow drops right above the roots. The wet zone spreads down through the soil and moisture climbs from 31% to 60%.' },
+    { title: 'Water flows to the drippers', text: 'The pump pulls water from the tank through its inlet hose and pushes it along the clear delivery hose into the drip line on stakes above the soil.' },
+    { title: 'Drips raise the moisture', text: 'Each dripper releases slow drops right above the roots. In the cut you can see the wet zone sink into the soil as moisture climbs from 31% to 60%. The leaves turn green again and the sunflower blooms.' },
     { title: 'Target reached, pump off', text: 'The sensor reads 61%, above the 60% stop level. The ESP32 opens the relay, the pump stops, and the database and app record that the plant is watered.' },
     { title: 'You switch to manual', text: 'You open the app and tap Manual. The choice is saved in the cloud database, which passes it to the ESP32. Now the pump only does what you tell it.' },
     { title: 'You turn the pump on', text: 'You tap "Turn pump ON". The command goes from your phone to the database and down to the ESP32, which closes the relay and starts the pump.' },
@@ -2526,17 +2533,19 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
     let prog = 0, lastK = -1, playing = false, playY = 0, screenKey = '', last = performance.now(), time = 0;
     const ease = (x) => x * x * (3 - 2 * x);
     const c01 = (x) => clamp(x, 0, 1);
-    const SOIL_B = 0.26, SOIL_H = 1.42, TOP = SOIL_B + SOIL_H, DRIP_Y = TOP + 0.6, LINE_Z = 0.15;
+    // the plant grows in the ground: soil surface at y = 0, soil goes 1.42 down (seen through a dug cut in front)
+    const SOIL_B = -1.42, SOIL_H = 1.42, TOP = 0, DRIP_Y = TOP + 0.45, LINE_Z = 0.15, GY = -0.06;
     const EMIT = [-0.25, -0.9, -1.55, -2.2];
     const CAM = {
-      soil: [[5.2, 5.0, 7.6], [-0.9, 1.5, 0]], sensor: [[1.6, 3.1, 4.4], [-0.3, 1.4, 0.4]], esp: [[5.6, 2.8, 4.6], [2.4, 0.7, 1.0]],
-      cloud: [[9.5, 8.6, 9.6], [3.0, 3.6, -0.6]], relay: [[6.6, 2.6, 2.2], [3.6, 0.4, -0.9]], pipe: [[6.4, 5.4, 6.6], [1.4, 1.9, -0.4]],
-      drip: [[-0.9, 3.3, 5.6], [-1.0, 1.75, 0]], wide: [[7.8, 6.6, 10.6], [1.6, 2.2, 0]],
+      soil: [[3.4, 3.3, 7.6], [-1.1, 0.55, 0.3]], sensor: [[1.6, 1.8, 3.9], [-0.3, 0.15, 0.6]], esp: [[5.6, 2.8, 4.6], [2.4, 0.7, 1.0]],
+      cloud: [[9.5, 8.6, 9.6], [3.0, 3.6, -0.6]], relay: [[6.6, 2.6, 2.2], [3.6, 0.4, -0.9]], pipe: [[6.6, 4.4, 6.2], [1.9, 0.3, -0.7]],
+      drip: [[-0.3, 2.5, 6.4], [-1.2, 1.0, 0.0]], wide: [[7.8, 6.6, 10.6], [1.6, 1.4, 0]],
       phone: [[3.55, 4.6, 5.2], [6.0, 3.9, 1.6]], med: [[9.6, 5.0, 7.6], [4.4, 2.3, 0.3]]
     };
     // camera keyframes on the story timeline: [position on timeline, camera key]
     const KF = [];
-    ['soil', 'sensor', 'esp', 'cloud', 'relay', 'pipe', 'drip', 'wide'].forEach((key, k) => { KF.push([k, key], [k + 0.6, key]); });
+    // step 1 holds on the plant until the end, so you see the leaves dry and fall
+    ['soil', 'sensor', 'esp', 'cloud', 'relay', 'pipe', 'drip', 'wide'].forEach((key, k) => { KF.push([k, key], [k + (k === 0 ? 0.93 : 0.6), key]); });
     KF.push([8, 'phone'], [8.6, 'phone'], [9, 'phone'], [9.42, 'phone'], [9.62, 'med'], [9.85, 'med'], [10, 'drip'], [10.6, 'drip'],
       [11, 'phone'], [11.4, 'phone'], [11.6, 'med'], [11.85, 'med'], [12, 'phone'], [12.45, 'phone'], [12.8, 'wide'], [13, 'wide']);
     const HOT = [['soil'], ['sensor'], ['sensor', 'esp'], ['esp', 'cloud', 'db', 'app'], ['esp', 'relay', 'pump'], ['pump', 'drip'], ['drip', 'soil'], ['sensor', 'db', 'app'],
@@ -2550,7 +2559,7 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
         relayOn: false, pumpOn: false, fill: 0, drip: false, wet: 0, stress: 0, crack: 0, evap: false, sense: false, screen: 'ok', m: 61 };
       if (k <= 7) {
         s.m = k === 0 ? 62 - 31 * ease(t) : k < 6 ? 31 : k === 6 ? 31 + 30 * ease(t) : 61;
-        s.stress = k === 0 ? 0.85 * ease(t) : k < 6 ? 0.85 : k === 6 ? 0.85 * (1 - ease(t)) : 0;
+        s.stress = k === 0 ? ease(t) : k < 6 ? 1 : k === 6 ? 1 - ease(t) : 0;
         s.crack = k === 0 ? c01((t - 0.3) / 0.6) : k < 6 ? 1 : k === 6 ? 1 - c01(t * 2) : 0;
         s.evap = k === 0 && t < 0.97;
         s.sense = k === 1 || (k === 7 && t < 0.45);
@@ -2591,6 +2600,14 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
           s.mode = t > 0.33 ? 'auto' : 'manual'; s.cmdT = c01((t - 0.38) / 0.38); if (t > 0.8) s.espMsg = 'Mode: AUTO · waters below 35%';
         }
       }
+      // the sunflower: closed bud while thirsty, two lower leaves drop in step 1, it blooms as the drips wet the soil
+      s.bloom = k < 6 ? 0 : k === 6 ? ease(c01((t - 0.2) / 0.75)) : 1;
+      s.fall1 = k === 0 ? c01((t - 0.5) / 0.3) : 1;
+      s.fall2 = k === 0 ? c01((t - 0.7) / 0.3) : 1;
+      // data leaves the ESP32 encrypted and is decrypted when it arrives
+      if (k === 3 && t < 0.4) s.espMsg = '🔒 Encrypting "31%" → 9F 3A C2 7B …';
+      else if (k === 7 && t >= 0.8 && t < 0.95) s.espMsg = '🔒 Encrypting "61% · pump off"';
+      s.espMsg = s.espMsg.replace('App says: ', '🔓 Decrypted: ').replace(/^Mode: /, '🔓 Decrypted: mode ');
       s.hot = HOT[k];
       return s;
     }
@@ -2796,7 +2813,9 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       }, [2, 2]);
     }
     function buildGarden() {
-      const GY = -2.4, rnd = mulberry(99);
+      const rnd = mulberry(99);
+      // no grass inside the plant bed + its dug cut, or under the deck
+      const blocked = (x, z) => (x > -2.62 && x < 0.62 && z > -1.25 && z < 3.0) || (x > 1.55 && x < 6.85 && z > -2.6 && z < 2.6);
       // sky dome (does not get foggy) + far hills
       R.sky = new THREE.Mesh(new THREE.SphereGeometry(85, 48, 24), new THREE.MeshBasicMaterial({ side: THREE.BackSide, fog: false, depthWrite: false }));
       R.sky.position.y = GY; R.sky.renderOrder = -1; scene.add(R.sky);
@@ -2820,11 +2839,17 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
           c.setRGB(0.82 + n * 0.22, 0.9 + n * 0.12, 0.7 + n * 0.1); col.push(c.r, c.g, c.b);
         }
         gGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); gGeo.computeVertexNormals(); }
-      R.floor = mesh(gGeo, mat(0xffffff, { roughness: 0.95, map: gTex, vertexColors: true }));
+      const floorMat = mat(0xffffff, { roughness: 0.95, map: gTex, vertexColors: true });
+      // cut a hole in the lawn where the plant bed and the dug cut are
+      floorMat.onBeforeCompile = (sh) => {
+        sh.vertexShader = 'varying vec3 vWP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        sh.fragmentShader = 'varying vec3 vWP;\n' + sh.fragmentShader.replace('void main() {', 'void main() {\nif (vWP.x > -2.56 && vWP.x < 0.56 && vWP.z > -1.15 && vWP.z < 2.95) discard;');
+      };
+      R.floor = mesh(gGeo, floorMat);
       R.floor.rotation.x = -Math.PI / 2; R.floor.position.y = GY; R.floor.castShadow = false; scene.add(R.floor);
       // a worn earth patch under the bench and stepping stones leading to it
       const dirt = mesh(new THREE.CircleGeometry(1, 40), new THREE.MeshStandardMaterial({ roughness: 1, transparent: true, depthWrite: false, map: canvasTex(128, 128, (g) => { const gr = g.createRadialGradient(64, 64, 10, 64, 64, 64); gr.addColorStop(0, 'rgba(120,92,62,0.85)'); gr.addColorStop(1, 'rgba(120,92,62,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); }) }), false);
-      dirt.rotation.x = -Math.PI / 2; dirt.scale.set(8.5, 5.5, 1); dirt.position.set(1.6, GY + 0.01, -0.2); dirt.receiveShadow = true; scene.add(dirt);
+      dirt.rotation.x = -Math.PI / 2; dirt.scale.set(3.6, 3.4, 1); dirt.position.set(4.2, GY + 0.01, 0); dirt.receiveShadow = true; scene.add(dirt);
       const stoneMat = mat(0x9a9488, { roughness: 0.9 });
       for (let n = 0; n < 7; n++) { const st = mesh(lumpy(new THREE.CylinderGeometry(0.55, 0.6, 0.12, 10), 0.18, 300 + n), stoneMat); st.position.set(2.4 + Math.sin(n * 0.7) * 0.9, GY + 0.04, 4.4 + n * 1.25); st.rotation.y = n; scene.add(st); }
       // trees: tapered trunk + clusters of lumpy foliage balls
@@ -2870,10 +2895,12 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       const COUNT = 9000, grass = new THREE.InstancedMesh(blade, gMat, COUNT), m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), gc = new THREE.Color();
       for (let i = 0; i < COUNT; i++) {
         let x, z, tries = 0;
-        do { const a = rnd() * Math.PI * 2, r = 1.5 + Math.pow(rnd(), 0.7) * 17; x = 1.6 + Math.cos(a) * r; z = -0.2 + Math.sin(a) * r * 0.85; tries++; }
-        while (tries < 6 && Math.abs(x - 1.6) < 5.2 && Math.abs(z + 0.2) < 3.4 && rnd() < 0.8);   // thinner under the bench
+        do { const a = rnd() * Math.PI * 2, r = 0.5 + Math.pow(rnd(), 0.7) * 17; x = 1.6 + Math.cos(a) * r; z = -0.2 + Math.sin(a) * r * 0.85; tries++; }
+        while (tries < 20 && blocked(x, z));
+        if (blocked(x, z)) { x = 14; z = 14; }
         e.set((rnd() - 0.5) * 0.4, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.4); q4.setFromEuler(e);
-        const s = 0.6 + rnd() * 0.9; sc.set(s, s * (0.7 + rnd() * 0.8), s); ps.set(x, GY, z);
+        const near = Math.hypot(x - 1.6, z + 0.2) < 7 ? 0.6 : 1;   // shorter, mown grass near the garden bed
+        const s = (0.5 + rnd() * 0.6) * near; sc.set(s, s * (0.7 + rnd() * 0.7), s); ps.set(x, GY, z);
         m4.compose(ps, q4, sc); grass.setMatrixAt(i, m4);
         gc.setHSL(0.21 + rnd() * 0.08, 0.45 + rnd() * 0.2, 0.22 + rnd() * 0.18); grass.setColorAt(i, gc);
       }
@@ -2882,19 +2909,8 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       const petalG = new THREE.SphereGeometry(0.05, 8, 6), flowerCols = [0xffe14d, 0xffffff, 0xb48cf0, 0xff8fb1, 0xff9a3c];
       flowerCols.forEach((fc, j) => {
         const n = 90, fl = new THREE.InstancedMesh(petalG, mat(fc, { roughness: 0.6 }), n);
-        for (let i = 0; i < n; i++) { const a = rnd() * Math.PI * 2, r = 4 + rnd() * 13; ps.set(1.6 + Math.cos(a) * r, GY + 0.22 + rnd() * 0.22, Math.sin(a) * r); sc.set(1, 0.45, 1).multiplyScalar(0.7 + rnd() * 0.6); m4.compose(ps, q4.identity(), sc); fl.setMatrixAt(i, m4); }
+        for (let i = 0; i < n; i++) { const a = rnd() * Math.PI * 2, r = 4 + rnd() * 13; ps.set(1.6 + Math.cos(a) * r, GY + 0.22 + rnd() * 0.22, Math.sin(a) * r); if (blocked(ps.x, ps.z)) ps.y = -9; sc.set(1, 0.45, 1).multiplyScalar(0.7 + rnd() * 0.6); m4.compose(ps, q4.identity(), sc); fl.setMatrixAt(i, m4); }
         scene.add(fl);
-      });
-      // two terracotta pots with plants beside the bench
-      const terra = mat(0xb8643c, { roughness: 0.8 }), potSoil = mat(0x3b2a1e, { roughness: 1 });
-      const potGeo = new THREE.LatheGeometry([[0, 0], [0.42, 0], [0.5, 0.75], [0.6, 0.78], [0.6, 0.95], [0.52, 0.95], [0, 0.9]].map((p) => new THREE.Vector2(p[0], p[1])), 28);
-      const sword = new THREE.Shape(); sword.moveTo(-0.07, 0); sword.quadraticCurveTo(-0.09, 0.6, 0, 1.25); sword.quadraticCurveTo(0.09, 0.6, 0.07, 0); const swordG = new THREE.ShapeGeometry(sword, 8);
-      const swordM = mat(0x3d7a3a, { roughness: 0.5, side: THREE.DoubleSide, map: canvasTex(64, 256, (g) => { g.fillStyle = '#d9e07a'; g.fillRect(0, 0, 64, 256); g.fillStyle = '#ffffff'; g.fillRect(6, 0, 52, 256); g.fillStyle = 'rgba(40,80,40,0.35)'; for (let y = 0; y < 256; y += 14) g.fillRect(6, y, 52, 5); }) });
-      [[-5.2, 1.6, 1.2], [8.6, -1.8, 1.0]].forEach((pp, i) => {
-        const pot = new THREE.Group(); pot.position.set(pp[0], GY, pp[1]); pot.scale.setScalar(pp[2]); scene.add(pot);
-        pot.add(mesh(potGeo, terra));
-        const sd = mesh(new THREE.CircleGeometry(0.53, 24), potSoil); sd.rotation.x = -Math.PI / 2; sd.position.y = 0.88; pot.add(sd);
-        for (let q = 0; q < 9; q++) { const lf = mesh(swordG, swordM); lf.position.set(Math.cos(q * 2.4) * 0.15, 0.88, Math.sin(q * 2.4) * 0.15); lf.rotation.set(Math.cos(q * 2.4) * 0.25, q * 2.4, Math.sin(q * 2.4) * 0.25); lf.scale.setScalar(0.7 + ((q * 37) % 10) / 20 + i * 0.1); pot.add(lf); }
       });
       // butterflies
       const wingTex = canvasTex(64, 64, (g) => { g.fillStyle = '#f08a24'; g.beginPath(); g.ellipse(32, 26, 28, 22, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = '#2b1a10'; g.lineWidth = 4; g.strokeStyle = '#2b1a10'; g.stroke(); g.beginPath(); g.ellipse(26, 50, 14, 12, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = '#fff'; [[16, 14], [44, 18], [36, 34]].forEach((d) => { g.beginPath(); g.arc(d[0], d[1], 3, 0, 7); g.fill(); }); });
@@ -2923,37 +2939,32 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       // ----- outdoors: sky, hills, trees, grass, flowers -----
       buildGarden();
 
-      // ----- weathered wooden garden table -----
+      // ----- low wooden deck that keeps the electronics off the wet grass -----
       R.tableMat = mat(0xa98463, { roughness: 0.75, map: woodTex([3, 1]) });
-      R.table = mesh(new THREE.BoxGeometry(11.4, 0.16, 6.6), R.tableMat); R.table.position.set(1.6, -0.08, -0.2); scene.add(R.table);
-      [[-3.8, -3.2], [7.0, -3.2], [-3.8, 2.8], [7.0, 2.8]].forEach((xz) => { const leg = mesh(new THREE.BoxGeometry(0.28, 2.3, 0.28), R.tableMat); leg.position.set(xz[0], -1.3, xz[1]); scene.add(leg); });
+      for (let j = 0; j < 9; j++) { const pl = mesh(new THREE.BoxGeometry(5.2, 0.08, 0.48), mat([0xa98463, 0x9c7856, 0xb08b68][j % 3], { roughness: 0.8, map: woodTex([3, 1]) })); pl.position.set(4.2, -0.04, -2.3 + j * 0.53); scene.add(pl); }
+      [-2.45, 2.45].forEach((z) => { const bm = mesh(new THREE.BoxGeometry(5.3, 0.06, 0.16), mat(0x7d5c40, { roughness: 0.9 })); bm.position.set(4.2, -0.07, z); scene.add(bm); });
 
-      // ----- planter: separate planks, metal corner brackets, glass front -----
-      const plankMats = [0xb98552, 0xa9774a, 0xc08e5d, 0xb07c4c].map((c, i) => mat(c, { roughness: 0.72, map: woodTex([1, 1]) }));
-      for (let j = 0; j < 4; j++) {
-        const y = 0.08 + j * 0.49 + 0.24;
-        const back = mesh(new THREE.BoxGeometry(3.3, 0.47, 0.08), plankMats[j % 4]); back.position.set(-1, y, -1.22); scene.add(back);
-        [-2.62, 0.62].forEach((x, s) => { const side = mesh(new THREE.BoxGeometry(0.08, 0.47, 2.5), plankMats[(j + s + 1) % 4]); side.position.set(x, y, 0); scene.add(side); });
-      }
-      const base = mesh(new THREE.BoxGeometry(3.3, 0.08, 2.5), plankMats[1]); base.position.set(-1, 0.04, 0); scene.add(base);
-      [[-1, 2.04, -1.22, 3.46, 0.08, 0.18], [-2.62, 2.04, 0, 0.18, 0.08, 2.62], [0.62, 2.04, 0, 0.18, 0.08, 2.62]].forEach((b) => { const cap = mesh(new THREE.BoxGeometry(b[3], b[4], b[5]), plankMats[2]); cap.position.set(b[0], b[1], b[2]); scene.add(cap); });
-      const steel = mat(0x5d6368, { metalness: 0.85, roughness: 0.35 });
-      [[-2.62, -1.22], [0.62, -1.22], [-2.62, 1.22], [0.62, 1.22]].forEach((c) => {
-        [0.35, 1.75].forEach((y) => {
-          const br = mesh(new THREE.BoxGeometry(0.12, 0.3, 0.12), steel); br.position.set(c[0], y, c[1]); scene.add(br);
-          const sc = mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.02, 10), mat(0xb8bcc0, { metalness: 0.9, roughness: 0.2 })); sc.rotation.z = Math.PI / 2; sc.position.set(c[0] + (c[0] < 0 ? -0.065 : 0.065), y, c[1]); scene.add(sc);
-        });
-      });
-      const glass = mesh(new THREE.PlaneGeometry(3.2, 2.0), phys(0xe8f4fb, { transparent: true, opacity: 0.16, roughness: 0.03, clearcoat: 1, depthWrite: false }), false);
-      glass.position.set(-1, 1.04, 1.21); scene.add(glass);
-      const rim = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(3.2, 2.0)), new THREE.LineBasicMaterial({ color: 0xa8bccb }));
-      rim.position.copy(glass.position); scene.add(rim);
-
-      // ----- soil: gravel drainage layer, soil body, uneven textured surface -----
-      const gravelTex = canvasTex(256, 128, (g, w, h) => { const rnd = mulberry(9); g.fillStyle = '#6b6560'; g.fillRect(0, 0, w, h); for (let n = 0; n < 420; n++) { const v = 110 + rnd() * 110 | 0; g.fillStyle = 'rgb(' + v + ',' + (v * 0.96 | 0) + ',' + (v * 0.9 | 0) + ')'; g.beginPath(); g.ellipse(rnd() * w, rnd() * h, 3 + rnd() * 6, 2 + rnd() * 4, rnd() * 3, 0, Math.PI * 2); g.fill(); } }, [3, 1]);
-      const gravel = mesh(new THREE.BoxGeometry(3.16, SOIL_B - 0.08, 2.36), mat(0xffffff, { roughness: 0.9, map: gravelTex })); gravel.position.set(-1, (SOIL_B + 0.08) / 2, 0); scene.add(gravel);
+      // ----- the plant bed in the ground, with a dug cut in front so you can see into the soil -----
       const sTex = soilTex();
-      R.lowMat = mat(0x6e4c33, { roughness: 1, map: sTex });
+      const cutMat = mat(0x5e4330, { roughness: 1, map: sTex, bumpMap: sTex, bumpScale: 0.03, side: THREE.DoubleSide });
+      const PIT_F = 2.95, PIT_FLOOR = SOIL_B - 0.2;   // the cut reaches z = 2.95 at ground level
+      const wallShape = new THREE.Shape(); wallShape.moveTo(1.18, TOP); wallShape.lineTo(PIT_F, GY); wallShape.lineTo(1.95, PIT_FLOOR); wallShape.lineTo(1.18, PIT_FLOOR); wallShape.closePath();
+      [-2.56, 0.56].forEach((x) => { const wl = mesh(new THREE.ShapeGeometry(wallShape), cutMat); wl.rotation.y = -Math.PI / 2; wl.position.x = x; wl.receiveShadow = true; scene.add(wl); });
+      const floor2 = mesh(new THREE.PlaneGeometry(3.12, 0.8), cutMat); floor2.rotation.x = -Math.PI / 2; floor2.position.set(-1, PIT_FLOOR, 1.57); scene.add(floor2);
+      const rampLen = Math.hypot(PIT_F - 1.95, GY - PIT_FLOOR), ramp = mesh(new THREE.PlaneGeometry(3.12, rampLen), cutMat);
+      ramp.rotation.x = -(Math.PI / 2 + Math.atan2(GY - PIT_FLOOR, PIT_F - 1.95)); ramp.position.set(-1, (GY + PIT_FLOOR) / 2, (PIT_F + 1.95) / 2); scene.add(ramp);
+      // a few clods and stones in the cut, and natural edging stones around the bed
+      const edgeMat = [0x6d665b, 0x5c564c, 0x7b7366].map((c) => mat(c, { roughness: 0.9 }));
+      const ernd = mulberry(404);
+      const edge = (x, z) => { const st = mesh(lumpy(new THREE.DodecahedronGeometry(1, 1), 0.35, (ernd() * 1000) | 0), edgeMat[(ernd() * 3) | 0]); st.position.set(x, GY + 0.03, z); st.scale.set(0.13 + ernd() * 0.06, 0.08 + ernd() * 0.05, 0.12 + ernd() * 0.05); st.rotation.y = ernd() * 6; scene.add(st); };
+      for (let x = -2.6; x <= 0.62; x += 0.27) edge(x, -1.24);
+      for (let z = -1.1; z <= 1.15; z += 0.27) { edge(-2.64, z); edge(0.64, z); }
+      for (let n = 0; n < 14; n++) { const cl = mesh(new THREE.DodecahedronGeometry(0.04 + ernd() * 0.07, 1), cutMat); cl.position.set(-2.4 + ernd() * 2.8, PIT_FLOOR + 0.03, 1.3 + ernd() * 0.6); scene.add(cl); }
+
+      // ----- soil: gravel subsoil, soil body, uneven textured surface -----
+      const gravelTex = canvasTex(256, 128, (g, w, h) => { const rnd = mulberry(9); g.fillStyle = '#6b6560'; g.fillRect(0, 0, w, h); for (let n = 0; n < 420; n++) { const v = 110 + rnd() * 110 | 0; g.fillStyle = 'rgb(' + v + ',' + (v * 0.96 | 0) + ',' + (v * 0.9 | 0) + ')'; g.beginPath(); g.ellipse(rnd() * w, rnd() * h, 3 + rnd() * 6, 2 + rnd() * 4, rnd() * 3, 0, Math.PI * 2); g.fill(); } }, [3, 1]);
+      const gravel = mesh(new THREE.BoxGeometry(3.16, 0.2, 2.36), mat(0xffffff, { roughness: 0.9, map: gravelTex })); gravel.position.set(-1, SOIL_B - 0.1, 0); scene.add(gravel);
+      R.lowMat = mat(0x6e4c33, { roughness: 1, map: sTex, bumpMap: sTex, bumpScale: 0.02 });
       R.low = mesh(new THREE.BoxGeometry(3.16, 1, 2.36), R.lowMat); R.low.position.x = -1; scene.add(R.low);
       R.wetCol = new THREE.Color(0x2a1c13);
       R.wetBox = mesh(new THREE.BoxGeometry(3.16, 1, 2.36), mat(0x2a1c13, { roughness: 0.4, map: sTex })); R.wetBox.position.x = -1; scene.add(R.wetBox);
@@ -2961,7 +2972,8 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       R.front.position.set(-1, 1, 1.185); scene.add(R.front);
       const topGeo = new THREE.PlaneGeometry(3.16, 2.36, 64, 48);
       { const pos = topGeo.attributes.position, rnd = mulberry(17); for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i); pos.setZ(i, 0.012 * Math.sin(x * 7.1 + y * 3.3) + 0.009 * Math.sin(x * 15.7 - y * 11.2) + rnd() * 0.008); } topGeo.computeVertexNormals(); }
-      R.topMat = mat(0x6e4c33, { roughness: 0.95, map: soilTex() });
+      const topTex = soilTex();
+      R.topMat = mat(0x6e4c33, { roughness: 0.95, map: topTex, bumpMap: topTex, bumpScale: 0.025 });
       R.soilTop = mesh(topGeo, R.topMat); R.soilTop.rotation.x = -Math.PI / 2; R.soilTop.position.set(-1, TOP + 0.002, 0); R.soilTop.castShadow = false; scene.add(R.soilTop);
       R.cracks = mesh(topGeo, new THREE.MeshBasicMaterial({ map: crackTexture(), transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), false);
       R.cracks.rotation.x = -Math.PI / 2; R.cracks.position.set(-1, TOP + 0.006, 0); scene.add(R.cracks);
@@ -2972,6 +2984,9 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       // what you see through the glass: roots, stones, perlite and organic bits in the soil profile
       const profTex = canvasTex(1024, 512, (g, w, h) => {
         const rnd = mulberry(77);
+        // dark, organic topsoil layer fading into lighter subsoil
+        const band = g.createLinearGradient(0, 0, 0, h); band.addColorStop(0, 'rgba(28,16,8,0.5)'); band.addColorStop(0.22, 'rgba(28,16,8,0.18)'); band.addColorStop(0.5, 'rgba(0,0,0,0)'); band.addColorStop(1, 'rgba(150,95,50,0.22)');
+        g.fillStyle = band; g.fillRect(0, 0, w, h);
         for (let n = 0; n < 260; n++) { const x = rnd() * w, y = rnd() * h, r = 1 + rnd() * 2.2; g.fillStyle = 'rgba(245,245,240,' + (0.5 + rnd() * 0.4) + ')'; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
         for (let n = 0; n < 70; n++) {
           const x = rnd() * w, y = 30 + rnd() * (h - 40), rx = 5 + rnd() * 14, ry = 4 + rnd() * 9, v = 120 + rnd() * 90 | 0;
@@ -2998,66 +3013,93 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       const clodMat = mat(0x5a3d29, { roughness: 1, map: sTex });
       for (let n = 0; n < 40; n++) { const cl = mesh(new THREE.DodecahedronGeometry(0.03 + Math.random() * 0.05, 1), clodMat); cl.position.set(-2.5 + Math.random() * 3.0, TOP + 0.015, -1.1 + Math.random() * 2.2); cl.scale.y = 0.5; cl.rotation.y = Math.random() * 3; scene.add(cl); }
       R.clodMat = clodMat;
-      const prnd = mulberry(5), pebbleCols = [0x8a7f74, 0x6f655c, 0xa39686, 0x5d5047, 0x9b8f80];
-      for (let n = 0; n < 80; n++) {
+      const prnd = mulberry(5), pebbleCols = [0x6a6056, 0x574d44, 0x7a6e60, 0x4d4239, 0x6f6455];
+      for (let n = 0; n < 34; n++) {
         const x = -2.5 + prnd() * 3.0, z = -1.1 + prnd() * 2.2;
         if (Math.abs(x + 0.15) < 0.35 && Math.abs(z - 0.6) < 0.25) continue;
         const pb = mesh(new THREE.DodecahedronGeometry(0.025 + prnd() * 0.045, 1), mat(pebbleCols[n % 5], { roughness: 0.8 }));
         pb.position.set(x, TOP + 0.025, z); pb.rotation.set(prnd() * 3, prnd() * 3, prnd() * 3); pb.scale.y = 0.6; scene.add(pb);
       }
 
-      // ----- chili plant: branching stem, curved veined leaves, flowers, chilies -----
+      // ----- sunflower growing in the ground: hairy stem, big heart-shaped leaves, a bud that blooms when watered -----
       R.plant = new THREE.Group(); R.plant.position.set(-1.7, TOP, -0.55); R.plant.scale.setScalar(1.35); scene.add(R.plant);
-      const stemMat = mat(0x4b7a36, { roughness: 0.55 });
-      const stemCurve = curveOf([[0, -0.05, 0], [0.04, 0.6, 0.02], [-0.03, 1.3, -0.02], [0, 1.95, 0]]);
-      R.plant.add(mesh(new THREE.TubeGeometry(stemCurve, 24, 0.045, 8, false), stemMat));
-      [[[0.02, 0.7, 0], [0.25, 0.95, 0.12], [0.42, 1.2, 0.18]], [[-0.02, 0.95, 0], [-0.28, 1.2, -0.1], [-0.4, 1.45, -0.2]], [[0, 1.25, 0], [0.12, 1.5, -0.25], [0.2, 1.7, -0.36]]].forEach((b) => R.plant.add(mesh(new THREE.TubeGeometry(curveOf(b), 12, 0.025, 6, false), stemMat)));
+      const stemMat = mat(0x4a7d2c, { roughness: 0.85, envMapIntensity: 0.5 });
+      const stemCurve = curveOf([[0, -0.05, 0], [0.03, 0.55, 0.02], [-0.02, 1.25, -0.01], [0.02, 1.98, 0.03]]);
+      R.plant.add(mesh(new THREE.TubeGeometry(stemCurve, 32, 0.05, 10, false), stemMat));
+      // stem hairs catch the light: a few thin fuzz rings
+      for (let y = 0.1; y < 1.9; y += 0.16) { const fz = mesh(new THREE.TorusGeometry(0.052, 0.006, 4, 12), mat(0x7ea65a, { roughness: 0.9 })); fz.rotation.x = Math.PI / 2; fz.position.set(0, y, 0); R.plant.add(fz); }
+      const branch = curveOf([[0, 1.05, 0], [0.18, 1.22, 0.08], [0.34, 1.36, 0.16]]);
+      R.plant.add(mesh(new THREE.TubeGeometry(branch, 12, 0.028, 8, false), stemMat));
+      // leaf texture: rough green blade with a pale midrib and arching side veins
       const leafTex = canvasTex(256, 128, (g, w, h) => {
-        const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#b9c9a8'); gr.addColorStop(0.5, '#e4eedb'); gr.addColorStop(1, '#b9c9a8'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
-        g.strokeStyle = 'rgba(120,150,95,0.9)'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
-        g.lineWidth = 1.4; g.strokeStyle = 'rgba(130,160,105,0.7)';
-        for (let x = 20; x < w - 20; x += 24) { [-1, 1].forEach((s) => { g.beginPath(); g.moveTo(x, h / 2); g.quadraticCurveTo(x + 18, h / 2 + s * 24, x + 34, h / 2 + s * 46); g.stroke(); }); }
+        const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#8eaa78'); gr.addColorStop(0.5, '#c9dcb8'); gr.addColorStop(1, '#8eaa78'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+        const rnd = mulberry(3); for (let n = 0; n < 900; n++) { g.fillStyle = 'rgba(90,120,70,' + (rnd() * 0.18) + ')'; g.fillRect(rnd() * w, rnd() * h, 2, 2); }
+        g.strokeStyle = 'rgba(245,250,230,0.95)'; g.lineWidth = 3.5; g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+        g.lineWidth = 1.6; g.strokeStyle = 'rgba(235,245,220,0.8)';
+        for (let x = 14; x < w - 30; x += 26) { [-1, 1].forEach((s) => { g.beginPath(); g.moveTo(x, h / 2); g.quadraticCurveTo(x + 26, h / 2 + s * 22, x + 52, h / 2 + s * 52); g.stroke(); }); }
       });
-      leafTex.repeat.set(1 / 0.62, 1 / 0.4); leafTex.offset.set(0, 0.5);
-      const shape = new THREE.Shape(); shape.moveTo(0, 0); shape.bezierCurveTo(0.08, 0.2, 0.38, 0.23, 0.62, 0); shape.bezierCurveTo(0.38, -0.23, 0.08, -0.2, 0, 0);
-      const leafGeo = new THREE.ShapeGeometry(shape, 18);
-      { const p = leafGeo.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setZ(i, -0.35 * x * x + 0.35 * Math.abs(y)); } leafGeo.computeVertexNormals(); }
-      // several leaf shades so the foliage is not one flat green; each fades towards yellow under stress
-      R.leafMats = [0x3f9b4b, 0x35853d, 0x4aa857, 0x2c7234, 0x5bb562].map((c) => { const m = mat(c, { roughness: 0.42, side: THREE.DoubleSide, map: leafTex }); m.userData.base = new THREE.Color(c); return m; });
+      const L = 0.78; leafTex.repeat.set(1 / L, 1 / 0.7); leafTex.offset.set(0, 0.5);
+      // heart-shaped (cordate) blade with a toothed edge
+      const shape = new THREE.Shape(), up = [], lo = [];
+      for (let i = 0; i <= 26; i++) {
+        const u = i / 26, x = L * u, wv = 0.33 * Math.sin(Math.PI * Math.pow(u, 0.62)) * (1 - 0.15 * u) + (u < 0.12 ? 0.05 * (1 - u / 0.12) : 0);
+        const tooth = i % 2 ? 0.014 : -0.004;
+        up.push([x - (u < 0.12 ? 0.05 * (1 - u / 0.12) : 0), wv + tooth]); lo.push([x - (u < 0.12 ? 0.05 * (1 - u / 0.12) : 0), -(wv + tooth)]);
+      }
+      shape.moveTo(0, 0); up.forEach((p) => shape.lineTo(p[0], p[1])); lo.reverse().forEach((p) => shape.lineTo(p[0], p[1])); shape.lineTo(0, 0);
+      const leafGeo = new THREE.ShapeGeometry(shape, 1);
+      { const p = leafGeo.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setZ(i, -0.42 * x * x + 0.3 * Math.abs(y)); } leafGeo.computeVertexNormals(); }
+      // healthy greens; each fades to dry brown when the soil dries out
+      R.leafMats = [0x2f9a2c, 0x27822a, 0x3aa83a, 0x23742a, 0x46b443].map((c) => { const m = mat(c, { roughness: 0.85, envMapIntensity: 0.45, side: THREE.DoubleSide, map: leafTex }); m.userData.base = new THREE.Color(c); return m; });
       R.leafMat = R.leafMats[0];
-      R.leaves = [];
+      R.leaves = []; R.fallers = [];
       const lrnd = mulberry(61);
-      // [height, angle around stem, x offset, z offset, size]
-      const leafSpots = [];
-      for (let j = 0; j < 16; j++) leafSpots.push([0.18 + j * 0.11, j * 2.4, 0, 0, 1.05 - j * 0.035]);
-      [[0.42, 1.2, 0.18], [-0.4, 1.45, -0.2], [0.2, 1.7, -0.36]].forEach((tipP, b) => { for (let q = 0; q < 4; q++) { const f = 0.45 + q * 0.17; leafSpots.push([0.75 + b * 0.27 + (tipP[1] - 0.75 - b * 0.27) * f, b * 2.1 + q * 1.9, tipP[0] * f, tipP[2] * f, 0.75 - q * 0.08]); } });
+      const leafSpots = [];   // [height, angle around stem, size]
+      for (let j = 0; j < 12; j++) leafSpots.push([0.16 + j * 0.135, j * 2.4 + 0.3, 1.0 - j * 0.04]);
       leafSpots.forEach((ls, j) => {
-        const py = new THREE.Group(); py.position.set(ls[2], ls[0], ls[3]); py.rotation.y = ls[1];
+        const py = new THREE.Group(); py.position.set(0, ls[0], 0); py.rotation.y = ls[1];
         const pz = new THREE.Group(); py.add(pz);
-        const pet = mesh(new THREE.CylinderGeometry(0.007, 0.01, 0.12, 5), stemMat); pet.rotation.z = Math.PI / 2; pet.position.x = 0.05; pz.add(pet);
-        const young = ls[0] > 1.6;
-        const leaf = mesh(leafGeo, R.leafMats[young ? 4 : Math.floor(lrnd() * 4)]); leaf.position.x = 0.1; leaf.rotation.x = -Math.PI / 2 + 0.2 + lrnd() * 0.25; leaf.rotation.z = (lrnd() - 0.5) * 0.3;
-        leaf.scale.setScalar(Math.max(0.35, ls[4]) * (0.9 + lrnd() * 0.2));
-        pz.add(leaf); R.plant.add(py); R.leaves.push(pz);
-        if (ls[2] === 0 && j % 2 === 0) { const node = mesh(new THREE.SphereGeometry(0.034, 8, 6), stemMat); node.position.set(0, ls[0], 0); node.scale.set(1, 0.6, 1); R.plant.add(node); }
+        const pet = mesh(new THREE.CylinderGeometry(0.01, 0.014, 0.2, 6), stemMat); pet.rotation.z = Math.PI / 2; pet.position.x = 0.1; pz.add(pet);
+        const falls = j < 2;   // the two lowest leaves dry out first and drop off
+        const lm = falls ? R.leafMats[j].clone() : R.leafMats[Math.floor(lrnd() * 5)];
+        if (falls) lm.userData.base = R.leafMats[j].userData.base.clone();
+        const leaf = mesh(leafGeo, lm); leaf.position.x = 0.2; leaf.rotation.x = -Math.PI / 2 + 0.25 + lrnd() * 0.2; leaf.rotation.z = (lrnd() - 0.5) * 0.25;
+        leaf.scale.setScalar(ls[2] * (0.92 + lrnd() * 0.16));
+        pz.add(leaf); R.plant.add(py);
+        if (falls) R.fallers.push({ py, pz, mat: lm, bp: py.position.clone(), by: py.rotation.y, side: j ? -1 : 1 });
+        else R.leaves.push(pz);
       });
-      // a couple of small flower buds near the top
-      [[0.08, 1.88, 0.06], [-0.07, 1.82, -0.05], [0.36, 1.12, 0.2]].forEach((p) => { const bud = mesh(new THREE.SphereGeometry(0.025, 8, 6), mat(0xdfe8c8)); bud.scale.y = 1.4; bud.position.set(p[0], p[1], p[2]); R.plant.add(bud); });
-      const petal = mat(0xfaf8f0, { roughness: 0.5 });
-      [[0.42, 1.2, 0.18], [-0.4, 1.45, -0.2], [0.05, 1.97, 0.02]].forEach((p) => { for (let q = 0; q < 5; q++) { const pt = mesh(new THREE.SphereGeometry(0.03, 8, 6), petal); pt.scale.set(1, 0.3, 0.6); pt.position.set(p[0] + Math.cos(q * 1.257) * 0.035, p[1], p[2] + Math.sin(q * 1.257) * 0.035); R.plant.add(pt); } const c = mesh(new THREE.SphereGeometry(0.018, 8, 6), mat(0xe9c84a)); c.position.set(p[0], p[1] + 0.01, p[2]); R.plant.add(c); });
-      const chiliRed = phys(0xc8231b, { roughness: 0.25, clearcoat: 0.8 }), chiliGreen = phys(0x3f8f2f, { roughness: 0.3, clearcoat: 0.6 }), calyx = mat(0x3d6b2c);
-      const chiliOrange = phys(0xe0601a, { roughness: 0.25, clearcoat: 0.8 });
-      // chilies: a gently curved, tapering pod (lathe profile) with a green cap and stalk
-      const pod = new THREE.LatheGeometry([[0, 0], [0.03, 0.02], [0.038, 0.08], [0.034, 0.18], [0.024, 0.27], [0.01, 0.33], [0, 0.35]].map((p) => new THREE.Vector2(p[0], p[1])), 14);
-      { const p = pod.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setX(i, p.getX(i) + 0.12 * y * y); } pod.computeVertexNormals(); }
-      [[0.3, 1.05, 0.16, chiliRed, 0.4, 0.3], [-0.3, 1.3, -0.15, chiliRed, -0.3, 2.1], [0.16, 1.55, -0.3, chiliGreen, 0.2, 4.0], [-0.08, 0.85, 0.08, chiliRed, -0.15, 1.2], [0.42, 1.25, 0.14, chiliOrange, 0.5, 5.0], [-0.36, 1.5, -0.22, chiliGreen, -0.4, 3.0]].forEach((c) => {
-        const g = new THREE.Group(); g.position.set(c[0], c[1], c[2]); g.rotation.set(0, c[5], Math.PI + c[4]); R.plant.add(g);
-        const body = mesh(pod, c[3]); body.position.y = 0.03; g.add(body);
-        const cap = mesh(new THREE.SphereGeometry(0.04, 10, 8), calyx); cap.scale.y = 0.45; g.add(cap);
-        const stalk = mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.08, 6), calyx); stalk.position.y = -0.05; g.add(stalk);
+      // flower head: green bracts, seed disk with a spiral pattern, golden ray petals
+      const diskTex = canvasTex(256, 256, (g, w, h) => {
+        g.fillStyle = '#3b2412'; g.fillRect(0, 0, w, h);
+        for (let n = 0; n < 900; n++) { const r = Math.sqrt(n) * 4.1, a = n * 2.39996; const x = w / 2 + Math.cos(a) * r, y = h / 2 + Math.sin(a) * r; if (r > 124) break; const t = r / 124; g.fillStyle = t < 0.3 ? '#2a1a0c' : t > 0.85 ? '#8a5a1c' : '#5b3a1a'; g.beginPath(); g.arc(x, y, 2.6, 0, 7); g.fill(); }
       });
+      const petalTex = canvasTex(128, 32, (g, w, h) => { const gr = g.createLinearGradient(0, 0, w, 0); gr.addColorStop(0, '#d98e0a'); gr.addColorStop(0.3, '#f7c21b'); gr.addColorStop(1, '#ffd84a'); g.fillStyle = gr; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(200,130,10,0.45)'; g.lineWidth = 1; for (let y = 6; y < h; y += 6) { g.beginPath(); g.moveTo(0, h / 2); g.quadraticCurveTo(w / 2, y, w, h / 2); g.stroke(); } });
+      const pShape = new THREE.Shape(); pShape.moveTo(0, 0); pShape.bezierCurveTo(0.06, 0.05, 0.24, 0.045, 0.34, 0); pShape.bezierCurveTo(0.24, -0.045, 0.06, -0.05, 0, 0);
+      const petalGeo = new THREE.ShapeGeometry(pShape, 10); petalTex.repeat.set(1 / 0.34, 1 / 0.1); petalTex.offset.set(0, 0.5);
+      { const p = petalGeo.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i); p.setZ(i, 0.12 * x * x - 0.2 * Math.abs(p.getY(i)) * x); } petalGeo.computeVertexNormals(); }
+      const bShape = new THREE.Shape(); bShape.moveTo(0, 0); bShape.quadraticCurveTo(0.08, 0.05, 0.17, 0); bShape.quadraticCurveTo(0.08, -0.05, 0, 0);
+      const bractGeo = new THREE.ShapeGeometry(bShape, 6);
+      const petalMat = mat(0xffffff, { roughness: 0.6, envMapIntensity: 0.5, side: THREE.DoubleSide, map: petalTex }), bractMat = mat(0x3a7526, { roughness: 0.85, envMapIntensity: 0.45, side: THREE.DoubleSide });
+      R.heads = [];
+      const head = (pos, scale, yaw, pitch) => {
+        const hg = new THREE.Group(); hg.position.set(pos[0], pos[1], pos[2]); hg.rotation.order = 'YXZ'; hg.rotation.set(pitch, yaw, 0); hg.scale.setScalar(scale); R.plant.add(hg);
+        const back = mesh(new THREE.SphereGeometry(0.2, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), bractMat); back.rotation.x = -Math.PI / 2; back.scale.z = 0.6; hg.add(back);
+        const disk = mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.06, 40), [mat(0x4c8a34), mat(0xffffff, { map: diskTex, roughness: 0.9 }), mat(0x4c8a34)]); disk.rotation.x = Math.PI / 2; disk.position.z = 0.02; hg.add(disk);
+        const ring = (geo, material, n, r, z, a0) => Array.from({ length: n }, (_, q) => {
+          const piv = new THREE.Group(); piv.rotation.z = a0 + q / n * Math.PI * 2; piv.position.z = z; hg.add(piv);
+          const fold = new THREE.Group(); fold.position.x = r; piv.add(fold);
+          fold.add(mesh(geo, material)); return fold;
+        });
+        // closed bud: a green, slightly pointed ball wrapped by the bracts (it shrinks away as the flower opens)
+        const bud = mesh(new THREE.SphereGeometry(0.15, 20, 14), bractMat); bud.scale.set(1, 1, 1.25); bud.position.z = 0.06; hg.add(bud);
+        const h = { g: hg, disk, bud, pitch, petals: ring(petalGeo, petalMat, 13, 0.16, 0.03, 0).concat(ring(petalGeo, petalMat, 13, 0.15, 0.015, Math.PI / 13)), bracts: ring(bractGeo, bractMat, 16, 0.17, -0.01, 0.1) };
+        R.heads.push(h); return h;
+      };
+      head([0.02, 2.0, 0.03], 1, 0.6, -0.3);
+      head([0.36, 1.38, 0.17], 0.58, 0.9, -0.15);
 
-      const fallen = mesh(leafGeo, mat(0x9c8a3c, { roughness: 0.6, side: THREE.DoubleSide, map: leafTex })); fallen.rotation.set(-Math.PI / 2 + 0.05, 0, 0.8); fallen.scale.setScalar(0.9); fallen.position.set(-0.75, TOP + 0.035, -0.75); scene.add(fallen);
+      const fallen = mesh(leafGeo, mat(0x8a6a2c, { roughness: 0.7, side: THREE.DoubleSide, map: leafTex })); fallen.rotation.set(-Math.PI / 2 + 0.05, 0, 0.8); fallen.scale.setScalar(0.7); fallen.position.set(-0.7, TOP + 0.03, -0.85); scene.add(fallen);
 
       // ----- capacitive soil moisture sensor v1.2 -----
       const sx = -0.15, sz = 0.6;
@@ -3160,17 +3202,29 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       R.waterTop = mesh(new THREE.CircleGeometry(0.77, 48), phys(0x5aa6ef, { transparent: true, opacity: 0.7, roughness: 0.02, metalness: 0.1, clearcoat: 1 }), false);
       R.waterTop.rotation.x = -Math.PI / 2; R.waterTop.position.set(5.6, 1.46, -1.4); scene.add(R.waterTop);
       R.pump = new THREE.Group(); R.pump.position.set(4.35, 0.24, -1.1); scene.add(R.pump);
-      const labelTex = canvasTex(256, 64, (g, w, h) => { g.fillStyle = '#f4f4f4'; g.fillRect(0, 0, w, h); txt(g, 'DC 3–6V  MINI PUMP', w / 2, 40, 22, '#1c1c1c', 'center', 700); });
-      const pBody = mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.5, 28), [mat(0xffffff, { map: labelTex, roughness: 0.5 }), mat(0x1d1f22), mat(0x1d1f22)]); pBody.rotation.z = Math.PI / 2; R.pump.add(pBody);
-      const endCap = mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.05, 28), mat(0xb08d3c, { metalness: 0.85, roughness: 0.3 })); endCap.rotation.z = Math.PI / 2; endCap.position.x = 0.27; R.pump.add(endCap);
-      const outlet = mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.16, 14), mat(0x1d1f22)); outlet.position.set(-0.2, 0.2, 0); R.pump.add(outlet);
-      R.impeller = new THREE.Group(); R.impeller.position.x = -0.27; R.pump.add(R.impeller);
-      const cap = mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.04, 28), phys(0x9fb7c8, { transparent: true, opacity: 0.6 })); cap.rotation.z = Math.PI / 2; R.impeller.add(cap);
-      for (let j = 0; j < 4; j++) { const blade = mesh(new THREE.BoxGeometry(0.015, 0.3, 0.05), mat(0xe8eef3)); blade.position.x = -0.01; blade.rotation.x = j * Math.PI / 4; R.impeller.add(blade); }
-      tube(curveOf([[4.6, 0.2, -1.1], [4.95, 0.15, -1.25], [5.2, 0.4, -1.35], [5.35, 0.9, -1.4], [5.45, 0.35, -1.4]]), 0.045, 0xd8ecf8, { transparent: true, opacity: 0.6, roughness: 0.1 });
+      // mini DC water pump: ribbed metal motor can, black pump head with a clear window onto the impeller, hose barbs, feet
+      const metal = mat(0xc9ced3, { metalness: 0.9, roughness: 0.28 }), blackP = mat(0x1b1d20, { roughness: 0.45 }), labelTex = canvasTex(256, 64, (g, w, h) => { g.fillStyle = '#e9edf0'; g.fillRect(0, 0, w, h); g.fillStyle = '#1f5fbf'; g.fillRect(0, 0, w, 14); txt(g, 'DC 3–6V · 1.5 L/min', w / 2, 44, 20, '#1c1c1c', 'center', 700); });
+      labelTex.wrapS = THREE.RepeatWrapping; labelTex.repeat.x = -1;   // read the right way round on the turned can
+      const can = mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.34, 32), [mat(0xffffff, { map: labelTex, metalness: 0.5, roughness: 0.35 }), metal, metal]); can.rotation.z = Math.PI / 2; can.position.x = 0.08; R.pump.add(can);
+      [-0.06, 0.22].forEach((x) => { const rib = mesh(new THREE.TorusGeometry(0.172, 0.012, 8, 32), metal); rib.rotation.y = Math.PI / 2; rib.position.x = x; R.pump.add(rib); });
+      const endCap = mesh(new THREE.CylinderGeometry(0.15, 0.17, 0.05, 32), blackP); endCap.rotation.z = Math.PI / 2; endCap.position.x = 0.27; R.pump.add(endCap);
+      [0.06, -0.06].forEach((z, i) => { const tab = mesh(new THREE.BoxGeometry(0.03, 0.07, 0.025), mat(0xd4a24a, { metalness: 0.9, roughness: 0.3 })); tab.position.set(0.31, 0.02, z); R.pump.add(tab); const dotc = mesh(new THREE.SphereGeometry(0.018, 8, 6), mat(i ? 0x1a1a1a : 0xd63a2f)); dotc.position.set(0.3, 0.09, z); R.pump.add(dotc); });
+      const headP = mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.16, 32), blackP); headP.rotation.z = Math.PI / 2; headP.position.x = -0.17; R.pump.add(headP);
+      for (let q = 0; q < 4; q++) { const scw = mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.02, 8), metal); scw.rotation.z = Math.PI / 2; scw.position.set(-0.26, Math.cos(q * Math.PI / 2 + 0.78) * 0.16, Math.sin(q * Math.PI / 2 + 0.78) * 0.16); R.pump.add(scw); }
+      const barb = (pos, rot) => { const g = new THREE.Group(); g.position.set(pos[0], pos[1], pos[2]); g.rotation.set(rot[0], rot[1], rot[2]); [0, 0.05, 0.1].forEach((y, q) => { const c = mesh(new THREE.CylinderGeometry(0.038, 0.05, 0.05, 14), blackP); c.position.y = y + 0.025; g.add(c); }); R.pump.add(g); };
+      barb([-0.2, 0.2, 0], [0, 0, 0]);                       // outlet (up, to the drip line)
+      barb([-0.2, -0.02, -0.2], [-Math.PI / 2, 0, 0]);       // inlet (back, from the tank)
+      [-0.12, 0.18].forEach((x) => { const ft = mesh(new THREE.BoxGeometry(0.08, 0.03, 0.46), blackP); ft.position.set(x, -0.215, 0); R.pump.add(ft); const lg = mesh(new THREE.BoxGeometry(0.06, 0.06, 0.06), blackP); lg.position.set(x, -0.18, 0); R.pump.add(lg); });
+      R.impeller = new THREE.Group(); R.impeller.position.x = -0.262; R.pump.add(R.impeller);
+      for (let j = 0; j < 6; j++) { const blade = mesh(new THREE.BoxGeometry(0.012, 0.15, 0.035), mat(0xf2f4f6, { roughness: 0.4 })); blade.position.y = 0; blade.rotation.x = j * Math.PI / 6; R.impeller.add(blade); }
+      const hub = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.03, 12), metal); hub.rotation.z = Math.PI / 2; R.impeller.add(hub);
+      const windowP = mesh(new THREE.CircleGeometry(0.17, 32), phys(0xbfe3ff, { transparent: true, opacity: 0.28, roughness: 0.05, clearcoat: 1, depthWrite: false }), false); windowP.rotation.y = -Math.PI / 2; windowP.position.x = -0.272; R.pump.add(windowP);
+      // suction hose: from the pump's inlet, over the tank rim, down to the bottom of the tank
+      tube(curveOf([[4.15, 0.22, -1.48], [4.3, 0.32, -1.9], [4.85, 1.3, -1.85], [5.15, 2.3, -1.45], [5.3, 1.6, -1.4], [5.35, 0.3, -1.4]]), 0.045, 0xd8ecf8, { transparent: true, opacity: 0.6, roughness: 0.1 }, 90);
 
       // ----- delivery tube + drip line with button drippers on stakes -----
-      R.pipeCurve = curveOf([[4.15, 0.44, -1.1], [3.95, 1.6, -1.1], [2.9, 2.75, -0.6], [1.5, 2.85, -0.1], [0.85, DRIP_Y + 0.25, LINE_Z], [0.55, DRIP_Y, LINE_Z]]);
+      // clear delivery hose: up from the pump, behind the electronics, along the grass to the drip line
+      R.pipeCurve = curveOf([[4.15, 0.44, -1.1], [4.05, 0.75, -1.55], [3.6, 0.12, -2.05], [2.3, 0.06, -2.0], [1.3, 0.08, -0.9], [0.95, DRIP_Y - 0.05, LINE_Z - 0.05], [0.55, DRIP_Y, LINE_Z]]);
       R.lineCurve = new THREE.LineCurve3(V([0.55, DRIP_Y, LINE_Z]), V([-2.45, DRIP_Y, LINE_Z]));
       tube(R.pipeCurve, 0.07, 0xdcecf7, { transparent: true, opacity: 0.35, roughness: 0.05, depthWrite: false }, 140);
       tube(R.lineCurve, 0.065, 0x1b1d1f, { roughness: 0.55 }, 60);
@@ -3180,15 +3234,22 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       R.pipeIdx = R.pipeWater.geometry.index.count; R.lineIdx = R.lineWater.geometry.index.count;
       const plug = mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.1, 16), mat(0x2b2f33)); plug.rotation.z = Math.PI / 2; plug.position.set(-2.48, DRIP_Y, LINE_Z); scene.add(plug);
       const coupler = mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.14, 16), mat(0x2b2f33)); coupler.rotation.z = Math.PI / 2; coupler.position.set(0.55, DRIP_Y, LINE_Z); scene.add(coupler);
+      // green garden stakes with a Y-head hold the line above the soil
+      const stakeMat = mat(0x3c6b2f, { roughness: 0.6 });
       [0.3, -1.25, -2.4].forEach((x) => {
-        const st = mesh(new THREE.CylinderGeometry(0.018, 0.018, DRIP_Y - TOP + 0.35, 6), mat(0x2b2f33)); st.position.set(x, (DRIP_Y + TOP - 0.35) / 2 + 0.02, LINE_Z - 0.08); scene.add(st);
-        const clip = mesh(new THREE.TorusGeometry(0.075, 0.014, 6, 16, Math.PI * 1.4), mat(0x2b2f33)); clip.rotation.y = Math.PI / 2; clip.position.set(x, DRIP_Y, LINE_Z); scene.add(clip);
+        const st = mesh(new THREE.CylinderGeometry(0.02, 0.012, DRIP_Y - TOP + 0.3, 8), stakeMat); st.position.set(x, (DRIP_Y + TOP - 0.3) / 2 - 0.05, LINE_Z); scene.add(st);
+        [-1, 1].forEach((s) => { const arm = mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.13, 6), stakeMat); arm.position.set(x, DRIP_Y - 0.04, LINE_Z + s * 0.05); arm.rotation.x = s * 0.6; scene.add(arm); });
       });
+      // pressure-compensating button drippers: black body, blue 2 L/h cap, barbed outlet with a tiny wet tip
+      const dripBody = mat(0x202326, { roughness: 0.4 }), dripCap = mat(0x2f6fd6, { roughness: 0.35 });
       R.emitters = EMIT.map((x) => {
-        const g = new THREE.Group(); g.position.set(x, DRIP_Y - 0.06, LINE_Z);
-        const bodyE = mesh(new THREE.CylinderGeometry(0.075, 0.07, 0.07, 18), mat(0x24282c, { roughness: 0.45 })); g.add(bodyE);
-        const ring = mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.02, 18), mat(0xc2482e, { roughness: 0.5 })); ring.position.y = -0.04; g.add(ring);
-        const tip = mesh(new THREE.CylinderGeometry(0.015, 0.025, 0.08, 10), mat(0x4b5258)); tip.position.y = -0.09; g.add(tip);
+        const g = new THREE.Group(); g.position.set(x, DRIP_Y - 0.075, LINE_Z);
+        const barbIn = mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.05, 8), dripBody); barbIn.position.y = 0.04; g.add(barbIn);
+        const bodyE = mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.045, 24), dripBody); g.add(bodyE);
+        const capE = mesh(new THREE.CylinderGeometry(0.072, 0.075, 0.03, 24), dripCap); capE.position.y = -0.035; g.add(capE);
+        for (let q = 0; q < 8; q++) { const grip = mesh(new THREE.BoxGeometry(0.012, 0.03, 0.02), dripCap); grip.position.set(Math.cos(q * 0.785) * 0.075, -0.035, Math.sin(q * 0.785) * 0.075); grip.rotation.y = -q * 0.785; g.add(grip); }
+        const tip = mesh(new THREE.CylinderGeometry(0.012, 0.02, 0.05, 10), dripBody); tip.position.y = -0.075; g.add(tip);
+        const wetTip = mesh(new THREE.SphereGeometry(0.014, 10, 8), phys(0x9fd4ff, { roughness: 0.02, transparent: true, opacity: 0.8 }), false); wetTip.position.y = -0.1; wetTip.visible = false; g.add(wetTip); g.userData.wet = wetTip;
         scene.add(g); return g;
       });
       R.drops = EMIT.map((x, j) => {
@@ -3211,9 +3272,9 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       }
 
       // ----- jumper wires (Dupont) -----
-      R.wSense = curveOf([[-0.15, TOP + 0.76, 0.6], [0.5, 2.9, 0.95], [1.9, 1.6, 1.5], [2.35, 0.55, 1.45], [2.45, espY - 0.02, 1.59]]);
-      dupont([[[-0.21, TOP + 0.76, 0.6], [0.44, 2.95, 0.93], [1.84, 1.63, 1.47], [2.29, 0.58, 1.42], [2.37, espY - 0.02, 1.59]],
-              [[-0.09, TOP + 0.76, 0.6], [0.56, 2.85, 0.97], [1.96, 1.57, 1.53], [2.41, 0.52, 1.48], [2.53, espY - 0.02, 1.59]]], [0x1a1a1a, 0xd63a2f]);
+      R.wSense = curveOf([[-0.15, TOP + 0.76, 0.6], [0.35, 1.0, 0.9], [1.25, 0.3, 1.2], [2.0, 0.12, 1.5], [2.45, espY - 0.02, 1.59]]);
+      dupont([[[-0.21, TOP + 0.76, 0.6], [0.29, 1.04, 0.88], [1.19, 0.33, 1.17], [1.94, 0.14, 1.47], [2.37, espY - 0.02, 1.59]],
+              [[-0.09, TOP + 0.76, 0.6], [0.41, 0.96, 0.92], [1.31, 0.27, 1.23], [2.06, 0.1, 1.53], [2.53, espY - 0.02, 1.59]]], [0x1a1a1a, 0xd63a2f]);
       tube(R.wSense, 0.018, 0xf0c419, { roughness: 0.45 }, 64);
       R.wRelay = curveOf([[3.0, espY - 0.02, 1.01], [3.05, 0.42, 0.45], [2.75, 0.3, -0.25], [2.61, 0.12, -0.6]]);
       tube(R.wRelay, 0.018, 0xf0c419, { roughness: 0.45 }, 48);
@@ -3286,12 +3347,32 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       R.pPhoneCloud = curveOf([[5.9, 4.6, 1.5], [4.2, 5.6, -0.6], [1.6, 4.7, -1.75]]);
       R.pCloudEsp = curveOf([[1.5, 4.55, -1.75], [3.4, 2.4, 0.4], [3.3, 0.5, 1.3]]);
       const dot = (c, r) => { const m = mesh(new THREE.SphereGeometry(r, 12, 10), new THREE.MeshBasicMaterial({ color: c, toneMapped: false }), false); m.visible = false; scene.add(m); return m; };
-      R.netDots = [0, 1, 2].map(() => dot(0x5ea9ff, 0.09));
-      R.cmdDots = [0, 1, 2].map(() => dot(0xffa53f, 0.09));
+      // encrypted data packets: a locked "envelope" showing scrambled bytes, trailed by a stream of hex characters
+      const HEX = '0123456789ABCDEF', prnd2 = mulberry(808);
+      const hexStr = (n) => Array.from({ length: n }, () => HEX[(prnd2() * 16) | 0] + HEX[(prnd2() * 16) | 0]).join(' ');
+      const packetTex = (col, tag) => canvasTex(320, 112, (g, w, h) => {
+        g.fillStyle = 'rgba(8,16,30,0.92)'; g.beginPath(); g.moveTo(14, 2); g.arcTo(w - 2, 2, w - 2, h - 2, 14); g.arcTo(w - 2, h - 2, 2, h - 2, 14); g.arcTo(2, h - 2, 2, 2, 14); g.arcTo(2, 2, w - 2, 2, 14); g.fill();
+        g.strokeStyle = col; g.lineWidth = 4; g.stroke();
+        // padlock
+        g.lineWidth = 6; g.beginPath(); g.arc(46, 46, 15, Math.PI, 0); g.stroke(); g.fillStyle = col; g.fillRect(24, 44, 44, 38); g.fillStyle = 'rgba(8,16,30,1)'; g.beginPath(); g.arc(46, 58, 5, 0, 7); g.fill(); g.fillRect(44, 58, 4, 14);
+        g.textAlign = 'left'; g.fillStyle = col; g.font = '700 20px "IBM Plex Mono", monospace'; g.fillText(tag, 84, 36);
+        g.fillStyle = '#e6f1ff'; g.font = '600 19px "IBM Plex Mono", monospace'; g.fillText(hexStr(6), 84, 66); g.fillText(hexStr(6), 84, 92);
+      });
+      const charTex = (ch, col) => canvasTex(48, 48, (g) => { g.fillStyle = col; g.font = '700 34px "IBM Plex Mono", monospace'; g.textAlign = 'center'; g.shadowColor = col; g.shadowBlur = 8; g.fillText(ch, 24, 36); });
+      const makePackets = (col, tag) => {
+        const maps = [0, 1, 2, 3].map(() => packetTex(col, tag)), chars = '01A7F3C9'.split('').map((c) => charTex(c, col));
+        return [0, 1].map(() => {
+          const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: maps[0], transparent: true, depthWrite: false, toneMapped: false })); sp.scale.set(1.05, 0.37, 1); sp.visible = false; sp.renderOrder = 5; scene.add(sp);
+          const trail = Array.from({ length: 7 }, (_, q) => { const c = new THREE.Sprite(new THREE.SpriteMaterial({ map: chars[q % chars.length], transparent: true, depthWrite: false, toneMapped: false })); c.scale.set(0.3, 0.3, 1); c.visible = false; scene.add(c); return c; });
+          return { sp, maps, trail, chars };
+        });
+      };
+      R.netDots = makePackets('#5ea9ff', 'TLS · AES-128');
+      R.cmdDots = makePackets('#ffa53f', 'TLS · CMD');
       R.wireDots = [0, 1, 2].map(() => dot(0xffd23f, 0.05));
       R.relayDot = dot(0xffd23f, 0.06);
 
-      label('soil', 'Soil', [-1, 0.45, 1.3]);
+      label('soil', 'Soil', [-1, -0.75, 1.3]);
       label('sensor', 'Moisture sensor', [-0.15, TOP + 1.0, 0.6]);
       label('esp', 'ESP32', [3.0, 0.75, 1.3]);
       label('think', '', [3.0, 1.3, 1.3]);
@@ -3389,7 +3470,7 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       R.low.scale.y = lowH; R.low.position.y = SOIL_B + lowH / 2;
       R.wetBox.visible = wetH > 0.002; R.wetBox.scale.y = Math.max(0.001, wetH); R.wetBox.position.y = SOIL_B + lowH + wetH / 2;
       R.damp = R.damp || new THREE.Color(0x4b3222);
-      R.lowMat.color.setHex(0x9c7a55).lerp(R.damp, c01((s.m - 28) / 34));
+      R.lowMat.color.setHex(0x8a6646).lerp(R.damp, c01((s.m - 28) / 34));
       R.front.visible = s.wet > 0.01 && s.wet < 0.99; R.front.position.y = SOIL_B + lowH;
       R.front.material.opacity = 0.5 + 0.4 * Math.sin(time * 5) ** 2;
       R.cracks.material.opacity = 0.85 * s.crack;
@@ -3401,7 +3482,7 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       R.wind.value = time;
       R.flies.forEach((f) => {
         const a = time * 0.45 + f.ph, flap = Math.sin(time * 22 + f.ph) * 1.1;
-        f.b.position.set(-1.2 + Math.cos(a) * 2.6, TOP + 1.7 + Math.sin(a * 2.3) * 0.5, Math.sin(a) * 2.0 + 0.4);
+        f.b.position.set(-1.3 + Math.cos(a) * 2.4, TOP + 2.1 + Math.sin(a * 2.3) * 0.45, Math.sin(a) * 1.8 - 0.2);
         f.b.rotation.y = -a; f.l.rotation.y = flap; f.r.rotation.y = -flap;
       });
       R.vapor.forEach((p) => {
@@ -3410,11 +3491,32 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
         if (s.evap) { p.v.position.set(p.x + Math.sin(time + p.z * 5) * 0.06, TOP + p.ph * 1.5, p.z); p.v.material.opacity = (1 - p.ph) * 0.45 * Math.min(1, t * 4); }
       });
       // plant
-      R.sick = R.sick || new THREE.Color(0xb8a03c);
-      R.leafMats.forEach((lm) => lm.color.copy(lm.userData.base).lerp(R.sick, s.stress));
+      R.sick = R.sick || new THREE.Color(0x7a4f16);   // dry, papery brown
+      R.lush = R.lush || new THREE.Color(0x2fae3a);
+      const lushK = s.bloom * 0.35;                    // freshly watered leaves look a little greener than before
+      R.leafMats.forEach((lm) => lm.color.copy(lm.userData.base).lerp(R.lush, lushK).lerp(R.sick, s.stress * 0.9));
       R.topMat.color.copy(R.lowMat.color).lerp(R.wetCol, c01(s.wet * 3));
       R.clodMat.color.copy(R.topMat.color).multiplyScalar(0.85);
-      R.leaves.forEach((pz, j) => { pz.rotation.z += ((-0.05 - s.stress * 0.8 + Math.sin(time * 1.3 + j) * 0.03) - pz.rotation.z) * Math.min(1, dt * 4); });
+      R.leaves.forEach((pz, j) => { pz.rotation.z += ((-0.05 - s.stress * 0.75 + Math.sin(time * 1.3 + j) * 0.03) - pz.rotation.z) * Math.min(1, dt * 4); });
+      // the two leaves that dry first and fall to the soil
+      R.fallers.forEach((f, j) => {
+        const fall = j ? s.fall2 : s.fall1, e2 = fall * fall;
+        f.mat.color.copy(f.mat.userData.base).lerp(R.sick, Math.max(s.stress, fall > 0 ? 1 : 0));
+        if (fall <= 0) { f.py.position.copy(f.bp); f.py.rotation.y = f.by; f.pz.rotation.z += ((-0.05 - s.stress * 0.9) - f.pz.rotation.z) * Math.min(1, dt * 4); return; }
+        const sway = Math.sin(fall * 13 + j) * 0.12 * (1 - fall);
+        f.py.position.set(f.bp.x + f.side * 0.25 * fall + sway, f.bp.y + (0.02 - f.bp.y) * e2, f.bp.z + 0.3 * fall);
+        f.py.rotation.y = f.by + fall * 1.4 * f.side;
+        f.pz.rotation.z = (-0.9) * (1 - fall) + Math.sin(fall * 16) * 0.35 * (1 - fall);
+      });
+      // flowers: green bracts wrapped round a closed bud open up, then the golden petals unfold
+      R.heads.forEach((hd, j) => {
+        const b = j ? c01(s.bloom * 1.3 - 0.3) : s.bloom, e3 = ease(b);
+        hd.g.rotation.x = hd.pitch + s.stress * 0.55 * (1 - e3);   // thirsty bud nods down
+        hd.petals.forEach((p, q) => { p.rotation.y = -(1.55 * (1 - e3) + 0.12 * e3) - Math.sin(time * 1.5 + q) * 0.02 * e3; p.scale.setScalar(0.3 + 0.7 * e3); });
+        hd.bracts.forEach((p) => { p.rotation.y = -(1.25 * (1 - e3) - 0.35 * e3); p.scale.setScalar(1.45 - 0.45 * e3); });
+        hd.disk.scale.set(0.2 + 0.8 * e3, 1, 0.2 + 0.8 * e3);
+        const bs = Math.max(0.001, 1 - c01(e3 * 1.6)); hd.bud.scale.set(bs, bs, bs * 1.25); hd.bud.visible = bs > 0.01;
+      });
       // sensor
       R.rings.forEach((r, j) => {
         const ph = (time * 0.9 + j / 3) % 1;
@@ -3446,6 +3548,7 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
         if (vis) { if (bd.u < 0.8) R.pipeCurve.getPoint(bd.u / 0.8, bd.b.position); else R.lineCurve.getPoint((bd.u - 0.8) / 0.2, bd.b.position); }
       });
       // drips
+      R.emitters.forEach((em) => { em.userData.wet.visible = s.drip; });
       R.drops.forEach((dp) => {
         dp.delay -= dt;
         if (dp.state === 'idle') {
@@ -3468,10 +3571,20 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
         d.visible = s.wireT >= 0 && u >= 0 && u < 1;
         if (d.visible) R.wSense.getPoint(u, d.position);
       });
-      const route = (dots, T, A, B) => dots.forEach((d, j) => {
-        const u = T * 1.2 - j * 0.1;
-        d.visible = T >= 0 && u >= 0 && u < 1;
-        if (d.visible) { if (u < 0.5) A.getPoint(u * 2, d.position); else B.getPoint((u - 0.5) * 2, d.position); }
+      const along = (A, B, u, out) => { u = c01(u); if (u < 0.5) A.getPoint(u * 2, out); else B.getPoint((u - 0.5) * 2, out); return out; };
+      const route = (packets, T, A, B) => packets.forEach((pk, j) => {
+        const u = T * 1.25 - j * 0.16, vis = T >= 0 && u >= 0 && u < 1;
+        pk.sp.visible = vis;
+        if (vis) {
+          along(A, B, u, pk.sp.position); pk.sp.position.y += 0.12;
+          pk.sp.material.map = pk.maps[Math.floor(time * 7 + j) % pk.maps.length];   // the scrambled bytes keep changing
+          const pop = Math.min(1, u * 12, (1 - u) * 12); pk.sp.scale.set(2.0 * pop, 0.7 * pop, 1);
+        }
+        pk.trail.forEach((c, q) => {
+          const uq = u - 0.02 * (q + 1);
+          c.visible = vis && uq > 0;
+          if (c.visible) { along(A, B, uq, c.position); c.position.y += 0.12 + Math.sin(time * 9 + q) * 0.05; c.material.opacity = 1 - q / pk.trail.length; c.material.map = pk.chars[(q + Math.floor(time * 10)) % pk.chars.length]; }
+        });
       });
       route(R.netDots, s.netT, R.pEspCloud, R.pCloudPhone);
       route(R.cmdDots, s.cmdT > 0 && s.cmdT < 1 ? s.cmdT : -1, R.pPhoneCloud, R.pCloudEsp);
@@ -3495,13 +3608,32 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
       // labels
       labels.sensor.el.textContent = k >= 1 && k <= 7 ? 'Sensor reads ' + Math.round(s.m) + '%' : 'Moisture sensor';
       labels.soil.el.textContent = 'Soil ' + Math.round(s.m) + '%';
-      labels.plant.el.textContent = s.stress > 0.4 ? 'Plant: thirsty' : 'Plant: healthy';
+      labels.plant.el.textContent = s.stress > 0.4 ? 'Sunflower: thirsty, leaves drying' : s.bloom > 0.5 ? 'Sunflower: watered, in bloom 🌻' : s.k === 6 ? 'Sunflower: drinking…' : 'Sunflower: in bud';
       labels.think.el.textContent = s.espMsg;
       labels.relay.el.textContent = s.relayOn ? 'Relay ON' : 'Relay';
       labels.pump.el.textContent = s.pumpOn ? 'Pump ON' : 'Pump';
       labels.db.el.textContent = 'Database · ' + Math.round(s.m) + '% · pump ' + (s.pumpOn ? 'ON' : 'off') + ' · ' + (s.mode === 'auto' ? 'auto' : 'manual');
       labels.app.el.textContent = s.thumb && s.approach > 0.2 ? 'You tap ' + (s.thumb === 'pump' ? (s.pumpOn ? '"Pump OFF"' : '"Pump ON"') : '"' + (s.thumb === 'auto' ? 'Auto' : 'Manual') + '"') : 'Your phone';
       const r = $('simStage').getBoundingClientRect();
+      // ----- focus: what this moment of the story is about -----
+      R.focusPts = R.focusPts || { bed: [[-1.3, 0.6, 0.2], 0.42], plant: [[-1.7, 1.5, -0.55], 0.38], sensor: [[-0.15, 0.3, 0.6], 0.22], esp: [[3.0, 0.3, 1.3], 0.24],
+        relay: [[3.0, 0.25, -0.7], 0.2], pump: [[4.35, 0.24, -1.1], 0.2], app: [[6.0, 4.1, 1.6], 0.3], drip: [[-1.0, 0.25, 0.15], 0.4] };
+      let fk = ['bed', 'sensor', 'esp', 'net', 'relay', 'pipe', 'bed', 'esp', 'app', 'app', 'bed', 'app', 'app'][k], fpos = null, frad = 0.22;
+      if (k === 4 && t > 0.5) fk = 'pump';
+      if (k === 7 && t > 0.35) fk = 'net';
+      if (s.cmdT > 0 && s.cmdT < 1) fk = 'cmd';
+      else if (k === 9 && t > 0.68) fk = 'pump';
+      else if (k === 11 && t > 0.68) fk = 'drip';
+      if (fk === 'net' || fk === 'cmd') { const pk = (fk === 'net' ? R.netDots : R.cmdDots)[0]; if (pk.sp.visible) { fpos = pk.sp.position; frad = 0.2; } else fk = k === 3 ? 'esp' : 'app'; }
+      if (fk === 'pipe') { const lead = R.beads.filter((b) => b.b.visible).sort((a, b) => b.u - a.u)[0]; if (lead) { fpos = lead.b.position; frad = 0.26; } else fk = 'pump'; }
+      if (!fpos) { const fp = R.focusPts[fk]; fpos = R.v2.fromArray(fp[0]); frad = fp[1]; }
+      R.v.copy(fpos).project(camera);
+      const fx = (R.v.x + 1) / 2 * r.width, fy = (1 - R.v.y) / 2 * r.height, fr = frad * Math.max(r.width, r.height);
+      R.foc = R.foc || { x: fx, y: fy, r: fr };
+      const fd = Math.min(1, dt * 5); R.foc.x += (fx - R.foc.x) * fd; R.foc.y += (fy - R.foc.y) * fd; R.foc.r += (fr - R.foc.r) * fd;
+      const fe = $('simFocus');
+      fe.style.setProperty('--fx', R.foc.x.toFixed(1) + 'px'); fe.style.setProperty('--fy', R.foc.y.toFixed(1) + 'px'); fe.style.setProperty('--fr', R.foc.r.toFixed(1) + 'px');
+      fe.classList.toggle('off', prog < 0.03 || R.v.z > 1);
       Object.keys(labels).forEach((key) => {
         const l = labels[key];
         R.v.copy(l.pos).project(camera);
@@ -4702,36 +4834,50 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
 
   function goView(v) { if (location.hash.replace('#', '') !== v && !(v === 'overview' && !location.hash)) location.hash = v; }
   function rectOf(el) { const r = el.getBoundingClientRect(), pad = 8; return { x: r.left - pad, y: r.top - pad, w: r.width + pad * 2, h: r.height + pad * 2 }; }
+  // an element on a page that was just hidden has no position (0,0 = top-left corner): never follow it there
+  const gone = (el) => el && (!el.isConnected || !el.getClientRects().length);
   function placeSpot(el) {
+    if (gone(el)) return;
     if (!el) { spot.classList.add('none'); Object.assign(spot.style, { left: '50%', top: '50%', width: '0px', height: '0px' }); return; }
     spot.classList.remove('none');
     const r = rectOf(el), vh = window.innerHeight, vw = window.innerWidth;
     const y = Math.max(4, r.y), h = Math.min(r.h - (y - r.y), vh - y - 4), x = Math.max(4, r.x), w = Math.min(r.w - (x - r.x), vw - x - 4);
     Object.assign(spot.style, { left: x + 'px', top: y + 'px', width: Math.max(0, w) + 'px', height: Math.max(0, h) + 'px' });
   }
+  function keepIn() {
+    if (window.innerWidth <= 640) return;
+    const r = card.getBoundingClientRect(), vh = window.innerHeight, vw = window.innerWidth, m = 14;
+    const top = Math.min(Math.max(m, r.top), vh - r.height - m), left = Math.min(Math.max(m, r.left), vw - r.width - m);
+    if (Math.abs(top - r.top) > 1 || Math.abs(left - r.left) > 1) { card.style.transition = 'none'; card.style.top = Math.round(top) + 'px'; card.style.left = Math.round(left) + 'px'; void card.offsetWidth; card.style.transition = ''; }
+  }
   function placeCard(el) {
     if (window.innerWidth <= 640) return; // CSS docks it at the bottom on phones
+    if (gone(el)) return;                  // page is switching: stay where we are until the new target appears
     const cw = card.offsetWidth, ch = card.offsetHeight, vw = window.innerWidth, vh = window.innerHeight, m = 14;
+    const put = (x, y) => { card.style.left = Math.round(Math.min(Math.max(m, x), vw - cw - m)) + 'px'; card.style.top = Math.round(Math.min(Math.max(m, y), vh - ch - m)) + 'px'; };
     let x = (vw - cw) / 2, y = (vh - ch) / 2;
     if (el && el.id === 'menuPanel') {
       // tall menu on the left: sit to its right
       const r = el.getBoundingClientRect();
-      card.style.left = Math.min(vw - cw - m, Math.max(330, r.right) + 24) + 'px'; card.style.top = Math.max(m, (vh - ch) / 2) + 'px';
+      put(Math.max(330, r.right) + 24, (vh - ch) / 2);
       return;
     }
     if (el) {
+      // below the part if it fits, otherwise above it, otherwise at the bottom edge of the screen: always fully on screen
       const r = el.getBoundingClientRect();
       if (r.bottom + ch + m * 2 < vh) { y = r.bottom + m + 6; }
       else if (r.top - ch - m * 2 > 0) { y = r.top - ch - m - 6; }
       else { y = vh - ch - m; }
-      x = Math.min(Math.max(m, r.left + r.width / 2 - cw / 2), vw - cw - m);
+      x = r.left + r.width / 2 - cw / 2;
     }
-    card.style.left = x + 'px'; card.style.top = Math.max(m, y) + 'px';
+    put(x, y);
   }
   function type(text) {
     const p = $('tourText');
     if (typing) clearInterval(typing);
-    if (reduce) { p.textContent = text; return; }
+    // reserve the full text height first, so the card doesn't grow (and slide off screen) while typing
+    p.style.minHeight = ''; p.textContent = text; p.style.minHeight = p.offsetHeight + 'px';
+    if (reduce) return;
     let n = 0; p.textContent = '';
     const stepN = Math.max(2, Math.ceil(text.length / 70));
     bot.talk(true);
@@ -4747,6 +4893,7 @@ html { scrollbar-color: color-mix(in srgb, var(--leaf) 45%, var(--line)) transpa
     $('tourNext').textContent = i === N - 1 ? 'Finish ✓' : i === 0 ? 'Start the tour →' : 'Next →';
     Array.from($('tourDots').children).forEach((d, j) => { d.className = j === i ? 'on' : j < i ? 'done' : ''; });
     type(isApp() && s.appText ? s.appText : s.text);
+    keepIn();   // the new text may be taller: nudge the card up straight away so it never pokes off screen
     bot.wave();
     clearTimeout(moveTimer);
     // let the view render, scroll the target into view, then light up the tab name and glide to the part being explained
